@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quest MR 블록 방</title>
+  <style>
+    :root { --bg: #1d1f1b; --panel: rgba(28, 30, 26, 0.92); --line: #3c4236; --text: #f2f2ea; --muted: #b5b8a8; --accent: #7cbd6b; --accent-dark: #4f8a3f; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; overflow: hidden; }
+    #app canvas { display: block; }
+    #panel { position: fixed; top: 16px; left: 16px; width: min(360px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; background: var(--panel); border: 3px solid var(--line); box-shadow: 0 0 0 3px #000, 6px 6px 0 rgba(0,0,0,.4); padding: 18px; }
+    #panel.collapsed > :not(header) { display: none; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
+    h1 span { color: var(--accent); }
+    #toggle { background: none; border: 2px solid var(--line); color: var(--muted); width: 32px; height: 32px; cursor: pointer; font-size: 16px; }
+    p { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 10px 0; }
+    #enter { width: 100%; margin: 12px 0 4px; padding: 16px; font-size: 18px; font-weight: 700; color: #fff; background: var(--accent-dark); border: 3px solid #000; box-shadow: inset -4px -4px 0 rgba(0,0,0,.3), inset 4px 4px 0 rgba(255,255,255,.2); cursor: pointer; }
+    #enter:disabled { background: #555; color: #aaa; cursor: not-allowed; }
+    label.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; font-size: 15px; }
+    select, input[type=file] { font: inherit; color: var(--text); background: #2b2e28; border: 2px solid var(--line); padding: 6px 8px; max-width: 60%; }
+    input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); }
+    .box { border-top: 2px solid var(--line); margin-top: 14px; padding-top: 6px; }
+    .box h2 { font-size: 15px; margin: 8px 0; }
+    .small { font-size: 13px; }
+    button.link { background: none; border: 2px solid var(--line); color: var(--text); padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+    .stats { display: flex; gap: 16px; font-size: 13px; color: var(--muted); }
+    .stats b { color: var(--text); }
+    ul { padding-left: 18px; margin: 6px 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+    body.in-xr #panel { display: none; }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="panel">
+    <header>
+      <h1>Quest MR <span>블록 방</span></h1>
+      <button id="toggle" aria-label="패널 접기">≡</button>
+    </header>
+    <p id="status">확인 중…</p>
+    <button id="enter" disabled>내 방을 블록으로 바꾸기</button>
+
+    <label class="row">테마 <select id="theme"></select></label>
+    <label class="row">블록 크기
+      <select id="size">
+        <option value="0.125">12.5cm (아주 촘촘)</option>
+        <option value="0.25">25cm (추천)</option>
+        <option value="0.5">50cm</option>
+        <option value="1">1m (진짜 마크 크기)</option>
+      </select>
+    </label>
+    <label class="row">방 전체 스캔 모양도 블록으로 <input type="checkbox" id="global"></label>
+
+    <div class="box">
+      <h2>텍스처</h2>
+      <p class="small">기본은 직접 그린 픽셀 텍스처예요. 가지고 있는 마인크래프트 리소스팩(.zip)이나 게임 파일(.jar)을 고르면 그 안의 원본 텍스처로 바뀌어요. 파일은 이 기기 안에서만 쓰이고 어디에도 올라가지 않아요.</p>
+      <input type="file" id="pack" accept=".zip,.jar">
+      <p id="packStatus" class="small">기본 픽셀 텍스처 사용 중</p>
+      <button id="resetPack" class="link" hidden>기본 텍스처로 되돌리기</button>
+    </div>
+
+    <div class="box">
+      <h2>조작</h2>
+      <ul>
+        <li>트리거 / 손가락 집기: 블록 부수기</li>
+        <li>그립 버튼: 손에 든 블록 놓기</li>
+        <li>A·X 버튼: 놓을 블록 바꾸기</li>
+        <li>B·Y 버튼: 블록 켜기·끄기 (실제 방과 비교)</li>
+        <li>PC 미리보기: 클릭 부수기, 오른쪽 클릭 놓기, 드래그 회전</li>
+      </ul>
+      <div class="stats"><span>블록 <b id="count">0</b>개</span><span>손에 든 블록 <b id="selected">-</b></span></div>
+      <p><button id="reset" class="link">부수고 놓은 것 되돌리기</button></p>
+    </div>
+  </div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
