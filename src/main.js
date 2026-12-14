@@ -236,10 +236,12 @@ function showNotice(text) {
   const c = document.createElement('canvas');
   c.width = 1024; c.height = 300;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = 'rgba(20,20,20,0.85)'; ctx.fillRect(0, 0, c.width, c.height);
-  ctx.strokeStyle = '#7cbd6b'; ctx.lineWidth = 10; ctx.strokeRect(5, 5, c.width - 10, c.height - 10);
-  ctx.fillStyle = '#fff'; ctx.font = 'bold 44px sans-serif'; ctx.textAlign = 'center';
-  text.split('\n').forEach((l, i, a) => ctx.fillText(l, c.width / 2, c.height / 2 + (i - (a.length - 1) / 2) * 60 + 15));
+  // 흰 반투명 유리 카드 + 검은 글씨
+  ctx.fillStyle = 'rgba(255,255,255,0.86)';
+  ctx.beginPath(); ctx.roundRect(6, 6, c.width - 12, c.height - 12, 56); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,1)'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.fillStyle = '#0a0a0a'; ctx.font = '600 42px Pretendard, sans-serif'; ctx.textAlign = 'center';
+  text.split('\n').forEach((l, i, a) => ctx.fillText(l, c.width / 2, c.height / 2 + (i - (a.length - 1) / 2) * 62 + 14));
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
   notice = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.3), new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
   const xrCam = renderer.xr.getCamera();
@@ -319,21 +321,38 @@ const ui = {
   selected: $('selected'), reset: $('reset'), panel: $('panel'), toggle: $('toggle'),
 };
 
-for (const [id, t] of Object.entries(THEMES)) ui.theme.add(new Option(t.name, id));
-ui.theme.value = settings.theme;
-ui.theme.onchange = () => { settings.theme = ui.theme.value; rebuild(); };
-ui.size.value = String(settings.blockSize);
-ui.size.onchange = () => {
-  settings.blockSize = parseFloat(ui.size.value);
+function segmented(group, value, onPick) {
+  const sync = (v) => group.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+  sync(value);
+  group.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    sync(b.dataset.v);
+    onPick(b.dataset.v);
+  });
+}
+for (const [id, t] of Object.entries(THEMES)) {
+  const b = document.createElement('button');
+  b.dataset.v = id;
+  b.textContent = t.name;
+  ui.theme.appendChild(b);
+}
+segmented(ui.theme, settings.theme, (v) => { settings.theme = v; rebuild(); });
+segmented(ui.size, String(settings.blockSize), (v) => {
+  settings.blockSize = parseFloat(v);
   geom = boxGeometry(settings.blockSize);
   edits.clear();
   refreshHeld();
   rebuild();
-};
+});
 ui.global.checked = settings.includeGlobal;
 ui.global.onchange = () => { settings.includeGlobal = ui.global.checked; rebuild(); };
 ui.reset.onclick = () => { edits.clear(); rebuild(); };
-ui.toggle.onclick = () => ui.panel.classList.toggle('collapsed');
+ui.toggle.onclick = () => {
+  const collapsed = ui.panel.classList.toggle('collapsed');
+  ui.toggle.setAttribute('aria-expanded', String(!collapsed));
+  ui.toggle.setAttribute('aria-label', collapsed ? '패널 펼치기' : '패널 접기');
+};
 
 function applyCanvases(next, fromPack) {
   canvases = next;
@@ -401,10 +420,11 @@ async function enterXR() {
   const ok = navigator.xr && (await navigator.xr.isSessionSupported('immersive-ar').catch(() => false));
   if (ok) {
     ui.enter.disabled = false;
+    $('statusRow').classList.add('ready');
     ui.status.textContent = '준비됐어요. 버튼을 누르면 내 방이 블록으로 변해요.';
     ui.enter.onclick = enterXR;
   } else {
-    ui.status.textContent = '이 브라우저는 혼합현실을 지원하지 않아요. 지금 보이는 건 가상 방 미리보기예요. 퀘스트 3 브라우저에서 열어 주세요.';
+    ui.status.textContent = '지금은 가상 방 미리보기예요. 퀘스트 3 브라우저에서 열면 내 방이 바뀌어요.';
   }
 })();
 
