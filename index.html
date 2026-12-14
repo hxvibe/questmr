@@ -197,7 +197,8 @@
       <section>
         <span class="label">조작</span>
         <ul class="keys">
-          <li>블록 부수기 <kbd>트리거 · 집기</kbd></li>
+          <li>만진 곳부터 블록 퍼지기 <kbd>손끝 · 컨트롤러로 터치</kbd></li>
+          <li>멀리 있는 곳 퍼지기 / 블록 부수기 <kbd>트리거 · 집기</kbd></li>
           <li>블록 놓기 <kbd>그립</kbd></li>
           <li>놓을 블록 바꾸기 <kbd>A · X</kbd></li>
           <li>블록 켜기·끄기 <kbd>B · Y</kbd></li>
@@ -207,7 +208,10 @@
           <div class="stat"><div class="k">블록</div><div class="v" id="count">0</div></div>
           <div class="stat"><div class="k">손에 든 블록</div><div class="v" id="selected">-</div></div>
         </div>
-        <button id="reset" class="text-btn">부수고 놓은 것 되돌리기</button>
+        <div style="display:flex; gap:20px; flex-wrap:wrap">
+          <button id="hideAll" class="text-btn">블록 다시 숨기기</button>
+          <button id="reset" class="text-btn">부수고 놓은 것 되돌리기</button>
+        </div>
       </section>
     </div>
   </aside>

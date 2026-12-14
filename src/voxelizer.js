@@ -32,6 +32,26 @@ function inPoly(x, z, poly) {
   return inside;
 }
 
+// 퀘스트는 방 전체를 덮는 스캔 메쉬를 이름표 없이(또는 'other'로) 줄 때가 있어요.
+// 그걸 가구로 착각해 속을 채우면 방 전체가 블록으로 꽉 막히므로,
+// 크거나 삼각형이 많은 메쉬는 '방 전체 스캔'으로 따로 분류합니다.
+export function classifyMesh(s) {
+  if (s.label === 'global mesh') return s.label;
+  const V = s.vertices, I = s.indices;
+  if (!V || !I) return s.label;
+  if (I.length / 3 > 300) return 'global mesh';
+  const e = s.matrix.elements;
+  let min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let v = 0; v < V.length; v += 3) {
+    const x = V[v], y = V[v + 1], z = V[v + 2];
+    const w = [e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]];
+    for (let a = 0; a < 3; a++) { if (w[a] < min[a]) min[a] = w[a]; if (w[a] > max[a]) max[a] = w[a]; }
+  }
+  const sx = max[0] - min[0], sy = max[1] - min[1], sz = max[2] - min[2];
+  if (Math.max(sx, sz) > 3 || sy > 2.3 || sx * sz > 4) return 'global mesh';
+  return s.label;
+}
+
 // 가장 큰 벽에 격자를 맞춰서 블록이 벽과 나란히 정렬되게 합니다.
 export function computeGridFrame(surfaces) {
   let floorY = 0;
@@ -139,7 +159,7 @@ export function buildVoxels(surfaces, frame, opts) {
   const ab = new THREE.Vector3(), ac = new THREE.Vector3();
 
   for (const s of surfaces) {
-    const label = s.label;
+    const label = s.kind === 'mesh' ? classifyMesh(s) : s.label;
     if (label === 'invisible wall face') continue;
     if (label === 'global mesh' && !opts.includeGlobal) continue;
     const prio = prioOf(label);
