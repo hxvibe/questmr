@@ -31,7 +31,25 @@ export function makeSimRoom() {
   // 방을 살짝 돌려서 격자 정렬이 제대로 되는지 확인
   const R = new THREE.Matrix4().makeRotationY(0.35).setPosition(0.3, 0, -0.2);
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  // 두 번째 공간(거실): 첫 방 오른쪽 벽 너머
+  const LW = 5, LD = 4;
+  const L = R.clone().multiply(new THREE.Matrix4().makeTranslation(W / 2 + 0.15 + LW / 2, 0, 0.2));
+  const living = [
+    plane('floor', V(0, 0, 0), V(0, 1, 0), LW, LD, L),
+    plane('ceiling', V(0, H, 0), V(0, -1, 0), LW, LD, L),
+    plane('wall', V(0, H / 2, -LD / 2), V(0, 0, 1), LW, H, L),
+    plane('wall', V(0, H / 2, LD / 2), V(0, 0, -1), LW, H, L),
+    plane('wall', V(-LW / 2, H / 2, 0), V(1, 0, 0), LD, H, L),
+    plane('wall', V(LW / 2, H / 2, 0), V(-1, 0, 0), LD, H, L),
+    plane('window', V(0.5, 1.4, -LD / 2), V(0, 0, 1), 2.0, 1.3, L),
+    plane('screen', V(LW / 2, 1.3, 0), V(-1, 0, 0), 1.6, 0.9, L),
+    box('couch', [-1.4, 0.42, 0], [0.9, 0.85, 2.2], L),
+    box('table', [0.2, 0.22, 0], [0.8, 0.45, 1.2], L),
+    box('plant', [2.1, 0.6, -1.6], [0.5, 1.2, 0.5], L),
+    box('storage', [2.2, 0.5, 1.5], [0.45, 1.0, 0.8], L),
+  ];
   return [
+    ...living,
     plane('floor', V(0, 0, 0), V(0, 1, 0), W, D, R),
     plane('ceiling', V(0, H, 0), V(0, -1, 0), W, D, R),
     plane('wall', V(0, H / 2, -D / 2), V(0, 0, 1), W, H, R),

@@ -122,7 +122,7 @@
     .keys li:last-child { border-bottom: 0; }
     .keys kbd { font-family: inherit; font-size: 12px; font-weight: 600; color: var(--ink); background: var(--fill); padding: 2px 8px; border-radius: 6px; white-space: nowrap; }
 
-    .stats { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 14px; }
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
     .stat { background: var(--fill); border-radius: var(--radius-sm); padding: 12px 14px; }
     .stat .k { font-size: 12px; color: var(--ink-3); }
     .stat .v { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
@@ -208,7 +208,8 @@
           <li>PC 미리보기 <kbd>클릭 · 드래그</kbd></li>
         </ul>
         <div class="stats">
-          <div class="stat"><div class="k">바뀐 표면</div><div class="v" id="count">0</div></div>
+          <div class="stat"><div class="k">공간</div><div class="v" id="rooms">0</div></div>
+          <div class="stat"><div class="k">표면</div><div class="v" id="count">0</div></div>
         </div>
         <div style="display:flex; gap:20px; flex-wrap:wrap">
           <button id="showAll" class="text-btn">한 번에 전부 바꾸기</button>

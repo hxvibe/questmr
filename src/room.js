@@ -65,6 +65,65 @@ export function computeGridFrame(surfaces) {
   return new THREE.Matrix4().compose(origin, quat, new THREE.Vector3(1, 1, 1));
 }
 
+// ---------- 여러 공간(방) 나누기 ----------
+// 바닥 하나 = 공간 하나. 벽·천장·가구는 가장 가까운 바닥의 공간에 넣습니다.
+// 거실과 방처럼 공간이 둘 이상이어도 각자 무늬 격자와 확산을 따로 가집니다.
+
+// 다각형까지의 수평 거리 (안쪽이면 0)
+function polyDist(x, z, poly) {
+  if (inPoly(x, z, poly)) return 0;
+  let best = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+    best = Math.min(best, Math.hypot(x - (a.x + t * dx), z - (a.z + t * dz)));
+  }
+  return best;
+}
+
+function surfaceCenter(s) {
+  if (s.kind === 'plane') {
+    const c = new THREE.Vector3();
+    for (const p of s.polygon) c.add(new THREE.Vector3(p.x, 0, p.z));
+    return c.divideScalar(s.polygon.length).applyMatrix4(s.matrix);
+  }
+  const box = new THREE.Box3(), v = new THREE.Vector3(), V = s.vertices;
+  for (let i = 0; i < V.length; i += 3) box.expandByPoint(v.set(V[i], V[i + 1], V[i + 2]));
+  return box.getCenter(v).applyMatrix4(s.matrix);
+}
+
+export function groupRooms(surfaces) {
+  const floors = surfaces.filter((s) => s.kind === 'plane' && s.label === 'floor' && s.polygon?.length >= 3);
+  const rooms = floors.map((f, i) => ({ id: i, floor: f, floorInv: f.matrix.clone().invert(), surfaces: [] }));
+  const nearestRoom = (worldPoint) => {
+    let best = null, bestD = Infinity;
+    for (const r of rooms) {
+      const l = worldPoint.clone().applyMatrix4(r.floorInv);
+      const d = polyDist(l.x, l.z, r.floor.polygon);
+      if (d < bestD) { bestD = d; best = r; }
+    }
+    return best;
+  };
+  if (!rooms.length) {
+    rooms.push({ id: 0, floor: null, surfaces: surfaces.slice() });
+  } else {
+    for (const s of surfaces) {
+      if (s.kind === 'mesh' && classifyMesh(s) === 'global mesh') {
+        // 방 전체 스캔은 공간을 가로지를 수 있어 첫 공간에 둡니다(격자만 빌려 씀).
+        rooms[0].surfaces.push(s);
+        continue;
+      }
+      nearestRoom(surfaceCenter(s)).surfaces.push(s);
+    }
+  }
+  for (const r of rooms) {
+    r.grid = computeGridFrame(r.surfaces);
+    r.gridInv = r.grid.clone().invert();
+  }
+  return { rooms, nearestRoom: rooms.length > 1 ? nearestRoom : () => rooms[0] };
+}
+
 // ---------- 테마 ----------
 // 레시피: top(윗면) side(옆면) bottom(아랫면) 텍스처,
 //   alt/altChance: 옆면에 섞을 다른 텍스처와 비율, base: 바닥 바로 위 첫 줄, beam: 4칸마다 들보

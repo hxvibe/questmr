@@ -1,10 +1,20 @@
 // 방 표면에 블록 무늬를 입히는 셰이더.
 // - 격자 좌표계(가장 큰 벽에 맞춘 좌표)에서 한 칸(블록 크기)마다 텍스처 한 장을 반복합니다.
 // - 면 방향에 따라 윗면/옆면/아랫면 텍스처를 고르고, 마인크래프트식 면 명암을 줍니다.
-// - 만진 지점(uTouch)에서 퍼지는 파동이 도착한 칸만 보이고, 도착할 때 나노 입자처럼 조립됩니다.
+// - 같은 방에서 만진 지점(uTouch)에서 퍼지는 파동이 도착한 칸만 보이고, 도착할 때 나노 입자처럼 조립됩니다.
 import * as THREE from 'three';
 
 export const MAX_TOUCHES = 32;
+
+// 공간(방)마다 따로 쓰는 값: 무늬 격자, 그 방에서 만진 지점들
+export function makeRoomUniforms() {
+  return {
+    uGrid: { value: new THREE.Matrix4() },
+    uGridInv: { value: new THREE.Matrix4() },
+    uTouch: { value: Array.from({ length: MAX_TOUCHES }, () => new THREE.Vector4()) },
+    uTouchN: { value: 0 },
+  };
+}
 
 // 모든 표면 재질이 같이 쓰는 값 (한 번 바꾸면 전부 반영)
 export const shared = {
@@ -12,9 +22,6 @@ export const shared = {
   uDur: { value: 1.1 },
   uSpeed: { value: 1.4 },
   uBS: { value: 0.25 },
-  uGridInv: { value: new THREE.Matrix4() },
-  uTouch: { value: Array.from({ length: MAX_TOUCHES }, () => new THREE.Vector4()) },
-  uTouchN: { value: 0 },
   uRevealAll: { value: 0 },
   uAtlas: { value: null },
   uAtlasGrid: { value: new THREE.Vector3(6, 3, 16) }, // cols, rows, 한 칸 픽셀 수
@@ -35,7 +42,8 @@ const fragmentShader = /* glsl */ `
 uniform sampler2D uAtlas;
 uniform vec3 uAtlasGrid;
 uniform float uBS, uTime, uDur, uSpeed, uRevealAll;
-uniform vec4 uTouch[${MAX_TOUCHES}];
+uniform mat4 uGrid;
+uniform vec4 uTouch[${MAX_TOUCHES}];   // 월드 좌표 + 시각
 uniform int uTouchN;
 uniform vec4 uTiles;   // top, side, bottom, alt
 uniform vec4 uTiles2;  // base, beam, altChance, cutout
@@ -91,7 +99,7 @@ void main() {
 
   // 파동 도착 시각
   float rt = 1e9;
-  vec3 cc = (cell + 0.5) * uBS;
+  vec3 cc = (uGrid * vec4((cell + 0.5) * uBS, 1.0)).xyz;
   for (int i = 0; i < ${MAX_TOUCHES}; i++) {
     if (i >= uTouchN) break;
     vec4 t = uTouch[i];
@@ -120,7 +128,7 @@ void main() {
 }`;
 
 // recipe(텍스처 이름) → 이 표면용 재질
-export function makeSurfaceMaterial(recipe, atlas, { behind = false } = {}) {
+export function makeSurfaceMaterial(recipe, atlas, roomUniforms, { behind = false } = {}) {
   const idx = (name) => (name ? atlas.index[name] : -1);
   const transparent = !!recipe.transparent;
   return new THREE.ShaderMaterial({
@@ -128,6 +136,7 @@ export function makeSurfaceMaterial(recipe, atlas, { behind = false } = {}) {
     fragmentShader,
     uniforms: {
       ...shared,
+      ...roomUniforms,
       uTiles: { value: new THREE.Vector4(idx(recipe.top), idx(recipe.side), idx(recipe.bottom), idx(recipe.alt)) },
       uTiles2: { value: new THREE.Vector4(idx(recipe.base), idx(recipe.beam), recipe.altChance || 0, recipe.cutout ? 1 : 0) },
       uTintTop: { value: atlas.tint(recipe.top) },

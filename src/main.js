@@ -1,13 +1,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { proceduralCanvases, buildAtlas, loadPack } from './textures.js';
-import { buildSurfaces, computeGridFrame, normLabel, recipeFor, inPoly, THEMES } from './room.js';
-import { makeSurfaceMaterial, shared, MAX_TOUCHES } from './material.js';
+import { buildSurfaces, groupRooms, normLabel, recipeFor, inPoly, THEMES } from './room.js';
+import { makeSurfaceMaterial, makeRoomUniforms, shared, MAX_TOUCHES } from './material.js';
+import { VRMenu } from './vrMenu.js';
 import { makeSimRoom } from './simRoom.js';
 
 // ---------- 설정 ----------
 const settings = { theme: 'overworld', blockSize: 0.25, includeGlobal: false, occlusion: false };
-const TOUCH_DIST = 0.04; // 손끝이 표면에서 이만큼 가까우면 '만짐'(m)
+const SIZES = [{ v: 0.125, label: '12.5cm' }, { v: 0.25, label: '25cm' }, { v: 0.5, label: '50cm' }, { v: 1, label: '1m' }];
+const TOUCH_DIST = 0.04;       // 손끝이 표면에서 이만큼 가까우면 '만짐'(m)
 const OCCLUSION_OFFSET = 0.03; // 깊이 가림을 켰을 때 표면을 방 안쪽으로 당기는 거리(m)
 
 // ---------- 렌더러 / 장면 ----------
@@ -48,41 +50,51 @@ setAtlas();
 
 // ---------- 상태 ----------
 let rawSurfaces = makeSimRoom();
-let gridFrame = null;      // 격자 좌표계 (Matrix4)
-let gridInv = new THREE.Matrix4();
-let surfaces = [];         // buildSurfaces 결과 + mesh
-let touches = [];          // 격자 좌표계 위치 + 시각
+let rooms = [];             // 공간(바닥)별 { grid, uniforms, floor, ... }
+let nearestRoom = () => null;
+let surfaces = [];          // 그려진 표면들
+let touches = [];           // 만진 지점(월드 좌표) + 시각. 공간마다 자기 안의 지점만 씁니다.
 let inXR = false;
 
 function rebuild() {
-  if (!gridFrame && rawSurfaces.length) {
-    gridFrame = computeGridFrame(rawSurfaces);
-    gridInv = gridFrame.clone().invert();
-    shared.uGridInv.value.copy(gridInv);
-  }
   for (const s of surfaces) { roomGroup.remove(s.mesh); s.geometry.dispose(); s.mesh.material.dispose(); }
-  surfaces = buildSurfaces(rawSurfaces, {
-    includeGlobal: settings.includeGlobal,
-    surfaceOffset: inXR && settings.occlusion ? OCCLUSION_OFFSET : 0,
-  });
-  for (const s of surfaces) {
-    const mat = makeSurfaceMaterial(recipeFor(settings.theme, s.label), atlas, { behind: s.label === 'global mesh' });
-    const mesh = new THREE.Mesh(s.geometry, mat);
-    mesh.matrixAutoUpdate = false;
-    mesh.matrix.copy(s.matrix);
-    mesh.updateMatrixWorld(true);
-    if (mat.transparent) mesh.renderOrder = 1;
-    s.mesh = mesh;
-    s.inv = s.matrix.clone().invert();
-    roomGroup.add(mesh);
+  surfaces = [];
+  const grouped = groupRooms(rawSurfaces);
+  rooms = grouped.rooms;
+  nearestRoom = grouped.nearestRoom;
+  for (const room of rooms) {
+    room.uniforms = makeRoomUniforms();
+    room.uniforms.uGrid.value.copy(room.grid);
+    room.uniforms.uGridInv.value.copy(room.gridInv);
+    const built = buildSurfaces(room.surfaces, {
+      includeGlobal: settings.includeGlobal,
+      surfaceOffset: inXR && settings.occlusion ? OCCLUSION_OFFSET : 0,
+    });
+    for (const s of built) {
+      const mat = makeSurfaceMaterial(recipeFor(settings.theme, s.label), atlas, room.uniforms, { behind: s.label === 'global mesh' });
+      const mesh = new THREE.Mesh(s.geometry, mat);
+      mesh.matrixAutoUpdate = false;
+      mesh.matrix.copy(s.matrix);
+      mesh.updateMatrixWorld(true);
+      if (mat.transparent) mesh.renderOrder = 1;
+      s.mesh = mesh;
+      s.inv = s.matrix.clone().invert();
+      roomGroup.add(mesh);
+      surfaces.push(s);
+    }
   }
+  syncTouches();
   ui.count.textContent = String(surfaces.length);
+  ui.rooms.textContent = String(rooms.length);
 }
 
 function syncTouches() {
-  const arr = shared.uTouch.value;
-  touches.forEach((t, i) => arr[i].set(t.x, t.y, t.z, t.t));
-  shared.uTouchN.value = touches.length;
+  const owner = touches.map((t) => nearestRoom(new THREE.Vector3(t.x, t.y, t.z)));
+  for (const room of rooms) {
+    const list = touches.filter((t, i) => owner[i] === room).slice(-MAX_TOUCHES);
+    list.forEach((t, i) => room.uniforms.uTouch.value[i].set(t.x, t.y, t.z, t.t));
+    room.uniforms.uTouchN.value = list.length;
+  }
 }
 
 // ---------- 소리 ----------
@@ -105,6 +117,13 @@ function shimmer() {
     o.connect(g).connect(audio.destination);
     o.start(t + delay); o.stop(t + delay + 1);
   }
+}
+function tick() {
+  if (!audio) return;
+  const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = 1800;
+  g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.06);
 }
 
 // ---------- 효과: 빛 입자, 퍼지는 고리 ----------
@@ -159,19 +178,34 @@ function updateEffects(dt) {
 
 // ---------- 만지기 → 나노 확산 ----------
 let firstTouchDone = false;
-function touchAt(worldPoint, worldNormal, source) {
-  const g = worldPoint.clone().applyMatrix4(gridInv);
-  touches.push({ x: g.x, y: g.y, z: g.z, t: now() });
-  if (touches.length > MAX_TOUCHES) touches.shift();
+function touchAt(worldPoint, worldNormal, source, { quiet = false } = {}) {
+  touches.push({ x: worldPoint.x, y: worldPoint.y, z: worldPoint.z, t: now() });
+  if (touches.length > MAX_TOUCHES * 4) touches.shift();
   syncTouches();
-  ring(worldPoint, worldNormal);
-  sparks(worldPoint, worldNormal);
-  shimmer();
-  source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.5, 60);
+  if (!quiet) {
+    ring(worldPoint, worldNormal);
+    sparks(worldPoint, worldNormal);
+    shimmer();
+    source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.5, 60);
+  }
   if (!firstTouchDone) { firstTouchDone = true; if (noticeKind === 'touch') hideNotice(); }
 }
 
 function hideAll() { touches = []; syncTouches(); }
+
+// 모든 공간을 한 번에: 공간마다 바닥 가운데 위에서 시작
+function showAll() {
+  for (const room of rooms) {
+    const p = new THREE.Vector3(0, 1.2, 0);
+    if (room.floor) {
+      const c = new THREE.Vector3();
+      for (const q of room.floor.polygon) c.add(new THREE.Vector3(q.x, 0, q.z));
+      p.copy(c.divideScalar(room.floor.polygon.length).applyMatrix4(room.floor.matrix)).y += 1.2;
+    }
+    touchAt(p, new THREE.Vector3(0, 1, 0), null, { quiet: true });
+  }
+  shimmer();
+}
 
 // 손끝/컨트롤러 끝이 실제 표면에 닿았는지: 평면은 다각형 안 + 거리, 가구는 상자 표면까지 거리
 const _l = new THREE.Vector3();
@@ -190,7 +224,6 @@ function probe(worldPos) {
       const b = s.box;
       const out = Math.hypot(Math.max(b.min.x - _l.x, 0, _l.x - b.max.x), Math.max(b.min.y - _l.y, 0, _l.y - b.max.y), Math.max(b.min.z - _l.z, 0, _l.z - b.max.z));
       if (out >= bestD) continue;
-      // 가장 가까운 면의 방향
       const faces = [[b.min.x - _l.x, -1, 0, 0], [_l.x - b.max.x, 1, 0, 0], [b.min.y - _l.y, 0, -1, 0], [_l.y - b.max.y, 0, 1, 0], [b.min.z - _l.z, 0, 0, -1], [_l.z - b.max.z, 0, 0, 1]];
       faces.sort((a, c) => c[0] - a[0]);
       const [d, nx, ny, nz] = faces[0];
@@ -210,6 +243,7 @@ function pollTouch() {
     const o = tc.get();
     if (!o) { tc.inContact = false; continue; }
     const p = o.getWorldPosition(new THREE.Vector3());
+    if (tc.poke) menu.poke(tc.poke, p);
     const n = probe(p);
     const was = tc.inContact;
     tc.inContact = !!n;
@@ -242,7 +276,59 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   pointAt(raycaster.intersectObjects(roomGroup.children, false)[0], null);
 });
 
+// ---------- 헤드셋 안 옵션 창 ----------
+let session = null, rescanUsed = false;
+const menu = new VRMenu({
+  themes: Object.entries(THEMES).map(([id, t]) => ({ id, name: t.name })),
+  sizes: SIZES,
+  onAction: (id) => {
+    tick();
+    if (id === 'close') return menu.hide();
+    if (id.startsWith('theme:')) { setTheme(id.slice(6)); }
+    else if (id.startsWith('size:')) { setSize(parseFloat(id.slice(5))); }
+    else if (id === 'showAll') showAll();
+    else if (id === 'hideAll') hideAll();
+    else if (id === 'visible') roomGroup.visible = !roomGroup.visible;
+    else if (id === 'rescan') {
+      if (session?.initiateRoomCapture && !rescanUsed) {
+        rescanUsed = true;
+        menu.hide();
+        session.initiateRoomCapture().catch(() => {});
+      }
+    } else if (id === 'exit') { session?.end(); return; }
+    menu.update(menuState());
+  },
+});
+scene.add(menu.mesh);
+const menuState = () => ({
+  theme: settings.theme, size: settings.blockSize, visible: roomGroup.visible,
+  canRescan: !!session?.initiateRoomCapture && !rescanUsed,
+});
+function toggleMenu() {
+  if (menu.open) menu.hide();
+  else menu.show(renderer.xr.getCamera(), menuState());
+}
+
+// 손 추적용: 왼손목 위의 작은 옵션 버튼 (오른손 검지로 톡)
+function makeWristButton() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const x = c.getContext('2d');
+  x.fillStyle = 'rgba(255,255,255,0.92)'; x.beginPath(); x.arc(64, 64, 60, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#0a0a0a'; x.lineWidth = 8; x.lineCap = 'round';
+  for (const y of [44, 64, 84]) { x.beginPath(); x.moveTo(40, y); x.lineTo(88, y); x.stroke(); }
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.CircleGeometry(0.018, 32), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false }));
+  m.renderOrder = 21;
+  m.visible = false;
+  return m;
+}
+const wristButton = makeWristButton();
+scene.add(wristButton);
+let wristContact = false;
+
 // ---------- 컨트롤러 / 손 ----------
+const ctrl = [];
 for (const idx of [0, 1]) {
   const c = renderer.xr.getController(idx);
   const line = new THREE.Line(
@@ -252,14 +338,26 @@ for (const idx of [0, 1]) {
   line.scale.z = 3;
   c.add(line);
   const tmpM = new THREE.Matrix4();
-  c.addEventListener('selectstart', () => {
+  const aim = () => {
     tmpM.identity().extractRotation(c.matrixWorld);
-    const o = new THREE.Vector3().setFromMatrixPosition(c.matrixWorld);
-    pointAt(castFrom(o, new THREE.Vector3(0, 0, -1).applyMatrix4(tmpM)), c.userData.source);
+    raycaster.set(new THREE.Vector3().setFromMatrixPosition(c.matrixWorld), new THREE.Vector3(0, 0, -1).applyMatrix4(tmpM));
+    raycaster.far = 10;
+  };
+  c.addEventListener('selectstart', () => {
+    aim();
+    const m = menu.raycast(raycaster);
+    if (m) { menu.press(m.button); return; }
+    pointAt(raycaster.intersectObjects(roomGroup.children, false)[0], c.userData.source);
   });
-  c.addEventListener('connected', (e) => { c.userData.source = e.data; c.userData.hand = !!e.data.hand; line.visible = !e.data.hand; });
-  c.addEventListener('disconnected', () => { c.userData.source = null; });
+  c.addEventListener('connected', (e) => {
+    c.userData.source = e.data;
+    c.userData.hand = !!e.data.hand;
+    c.userData.handedness = e.data.handedness;
+    line.visible = !e.data.hand;
+  });
+  c.addEventListener('disconnected', () => { c.userData.source = null; c.userData.hand = false; });
   scene.add(c);
+  ctrl.push({ c, line, aim });
 
   const grip = renderer.xr.getControllerGrip(idx);
   const tip = new THREE.Object3D();
@@ -270,18 +368,50 @@ for (const idx of [0, 1]) {
 
   const hand = renderer.xr.getHand(idx);
   scene.add(hand);
-  touchers.push({ get: () => (c.userData.hand ? hand.joints?.['index-finger-tip'] || null : null), source: () => null, last: -9 });
+  c.userData.handObj = hand;
+  touchers.push({ get: () => (c.userData.hand ? hand.joints?.['index-finger-tip'] || null : null), source: () => null, last: -9, poke: 'hand' + idx });
 }
 
-// B/Y 버튼: 테마 켜기/끄기 (실제 방과 비교)
+// 레이가 옵션 창을 가리키면 강조 + 레이 길이 맞추기
+function updatePointers() {
+  let hover = null;
+  for (const { c, line, aim } of ctrl) {
+    if (!c.userData.source) continue;
+    aim();
+    const m = menu.raycast(raycaster);
+    if (m) { hover = m.button?.id || hover; line.scale.z = m.hit.distance; } else line.scale.z = 3;
+  }
+  if (menu.open) menu.setHover(hover);
+}
+
+// 왼손목 버튼 위치 갱신 + 오른손 검지로 누르기
+function updateWrist(xrCam) {
+  const left = ctrl.find(({ c }) => c.userData.hand && c.userData.handedness === 'left')?.c;
+  const right = ctrl.find(({ c }) => c.userData.hand && c.userData.handedness === 'right')?.c;
+  const wrist = left?.userData.handObj.joints?.wrist;
+  if (!wrist || !wrist.visible) { wristButton.visible = false; return; }
+  wrist.getWorldPosition(wristButton.position);
+  wristButton.position.y += 0.05;
+  wristButton.lookAt(xrCam.position);
+  wristButton.visible = true;
+  const tip = right?.userData.handObj.joints?.['index-finger-tip'];
+  if (!tip || !tip.visible) return;
+  const d = tip.getWorldPosition(new THREE.Vector3()).distanceTo(wristButton.position);
+  const touching = d < 0.022;
+  if (touching && !wristContact) { tick(); toggleMenu(); }
+  wristContact = touching;
+}
+
+// A/X 버튼: 옵션 열기·닫기, B/Y 버튼: 테마 켜기/끄기
 const prevButtons = new Map();
-function pollGamepads(session) {
+function pollGamepads() {
   for (const src of session.inputSources) {
     const gp = src.gamepad;
     if (!gp || src.hand) continue;
     const prev = prevButtons.get(src) || [];
     const pressed = gp.buttons.map((b) => b.pressed);
-    if (pressed[5] && !prev[5]) roomGroup.visible = !roomGroup.visible;
+    if (pressed[4] && !prev[4]) { tick(); toggleMenu(); }
+    if (pressed[5] && !prev[5]) { roomGroup.visible = !roomGroup.visible; menu.update(menuState()); }
     prevButtons.set(src, pressed);
   }
 }
@@ -296,8 +426,8 @@ function showNotice(text, kind) {
   ctx.fillStyle = 'rgba(255,255,255,0.86)';
   ctx.beginPath(); ctx.roundRect(6, 6, c.width - 12, c.height - 12, 56); ctx.fill();
   ctx.strokeStyle = 'rgba(255,255,255,1)'; ctx.lineWidth = 3; ctx.stroke();
-  ctx.fillStyle = '#0a0a0a'; ctx.font = '600 42px Pretendard, sans-serif'; ctx.textAlign = 'center';
-  text.split('\n').forEach((l, i, a) => ctx.fillText(l, c.width / 2, c.height / 2 + (i - (a.length - 1) / 2) * 62 + 14));
+  ctx.fillStyle = '#0a0a0a'; ctx.font = '600 40px Pretendard, sans-serif'; ctx.textAlign = 'center';
+  text.split('\n').forEach((l, i, a) => ctx.fillText(l, c.width / 2, c.height / 2 + (i - (a.length - 1) / 2) * 58 + 14));
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
   notice = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.27), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false }));
   notice.renderOrder = 10;
@@ -312,7 +442,8 @@ function showNotice(text, kind) {
 function hideNotice() { if (notice) { scene.remove(notice); notice = null; noticeKind = null; } }
 
 // ---------- XR 방 데이터 읽기 ----------
-let lastSig = '', lastBuild = 0, xrStart = 0, askedCapture = false, roomNoticeShown = false, touchNoticeShown = false;
+// 다른 공간으로 걸어가 퀘스트가 그 공간 데이터를 주면, 그 공간도 자동으로 추가돼요.
+let lastSig = '', lastBuild = 0, xrStart = 0, roomNoticeShown = false, touchNoticeShown = false;
 function readRoom(frame, ref) {
   const planes = frame.detectedPlanes, meshes = frame.detectedMeshes;
   let sig = '';
@@ -337,12 +468,12 @@ function readRoom(frame, ref) {
   lastSig = sig;
   lastBuild = performance.now();
   rawSurfaces = out;
-  console.log('[questmr] 방 데이터', out.map((s) => s.kind + ':' + s.label).join(', '));
   rebuild();
+  console.log('[questmr] 공간', rooms.length, '개 /', out.map((s) => s.kind + ':' + s.label).join(', '));
   if (noticeKind === 'room') hideNotice();
   if (!touchNoticeShown && !firstTouchDone) {
     touchNoticeShown = true;
-    showNotice('벽, 바닥, 물건을 손으로 만져 보세요.\n만진 곳부터 방이 바뀌어요.', 'touch');
+    showNotice('벽, 바닥, 물건을 손으로 만져 보세요.\n옵션은 A·X 버튼 또는 왼손목 버튼이에요.', 'touch');
   }
 }
 
@@ -352,18 +483,15 @@ renderer.setAnimationLoop((t, frame) => {
   const dt = Math.min(clock.getDelta(), 0.05);
   shared.uTime.value = now();
   if (frame) {
-    const session = renderer.xr.getSession();
     readRoom(frame, renderer.xr.getReferenceSpace());
-    pollGamepads(session);
+    pollGamepads();
     pollTouch();
-    const since = performance.now() - xrStart;
-    if (!rawSurfaces.length && since > 2500 && !askedCapture && session.initiateRoomCapture) {
-      askedCapture = true;
-      session.initiateRoomCapture().catch(() => {});
-    }
-    if (!rawSurfaces.length && since > 4000 && !roomNoticeShown) {
+    updatePointers();
+    updateWrist(renderer.xr.getCamera());
+    // 방 스캔 화면을 자동으로 띄우지 않아요. 데이터가 없으면 안내만 합니다.
+    if (!rawSurfaces.length && performance.now() - xrStart > 6000 && !roomNoticeShown) {
       roomNoticeShown = true;
-      showNotice('방 정보를 아직 못 받았어요.\n퀘스트 설정 > 물리적 공간 > 공간 설정을 먼저 해 주세요.', 'room');
+      showNotice('이 공간의 방 정보가 없어요.\n옵션 > 방 다시 스캔하기, 또는 퀘스트 설정에서 공간 설정을 해 주세요.', 'room');
     }
   } else {
     controls.update();
@@ -378,42 +506,43 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
-// ---------- UI ----------
+// ---------- UI (PC/브라우저 패널) ----------
 const $ = (id) => document.getElementById(id);
 const ui = {
   enter: $('enter'), status: $('status'), theme: $('theme'), size: $('size'), global: $('global'), occl: $('occlusion'),
-  pack: $('pack'), packStatus: $('packStatus'), resetPack: $('resetPack'), count: $('count'),
+  pack: $('pack'), packStatus: $('packStatus'), resetPack: $('resetPack'), count: $('count'), rooms: $('rooms'),
   hide: $('hideAll'), showAll: $('showAll'), panel: $('panel'), toggle: $('toggle'),
 };
 
+const segSync = new Map();
 function segmented(group, value, onPick) {
   const sync = (v) => group.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+  segSync.set(group, sync);
   sync(value);
   group.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    sync(b.dataset.v);
     onPick(b.dataset.v);
   });
 }
+function setTheme(v) { settings.theme = v; segSync.get(ui.theme)(v); rebuild(); }
+function setSize(v) { settings.blockSize = v; shared.uBS.value = v; segSync.get(ui.size)(String(v)); }
+
 for (const [id, t] of Object.entries(THEMES)) {
   const b = document.createElement('button');
   b.dataset.v = id;
   b.textContent = t.name;
   ui.theme.appendChild(b);
 }
-segmented(ui.theme, settings.theme, (v) => { settings.theme = v; rebuild(); });
-segmented(ui.size, String(settings.blockSize), (v) => { settings.blockSize = parseFloat(v); shared.uBS.value = settings.blockSize; });
+segmented(ui.theme, settings.theme, setTheme);
+segmented(ui.size, String(settings.blockSize), (v) => setSize(parseFloat(v)));
 shared.uBS.value = settings.blockSize;
 ui.global.checked = settings.includeGlobal;
 ui.global.onchange = () => { settings.includeGlobal = ui.global.checked; rebuild(); };
 ui.occl.checked = settings.occlusion;
 ui.occl.onchange = () => { settings.occlusion = ui.occl.checked; };
 ui.hide.onclick = hideAll;
-ui.showAll.onclick = () => {
-  const p = new THREE.Vector3(0, 1.2, 0).applyMatrix4(gridFrame || new THREE.Matrix4());
-  touchAt(p, new THREE.Vector3(0, 1, 0), null);
-};
+ui.showAll.onclick = () => { ensureAudio(); showAll(); };
 ui.toggle.onclick = () => {
   const collapsed = ui.panel.classList.toggle('collapsed');
   ui.toggle.setAttribute('aria-expanded', String(!collapsed));
@@ -460,21 +589,25 @@ async function enterXR() {
       init.optionalFeatures.push('depth-sensing');
       init.depthSensing = { usagePreference: ['gpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32', 'unsigned-short'] };
     }
-    const session = await navigator.xr.requestSession('immersive-ar', init);
+    session = await navigator.xr.requestSession('immersive-ar', init);
     renderer.xr.setReferenceSpaceType('local-floor');
     await renderer.xr.setSession(session);
     inXR = true;
+    rescanUsed = false;
     scene.background = null;
-    rawSurfaces = []; gridFrame = null; touches = []; syncTouches(); rebuild();
-    lastSig = ''; xrStart = performance.now(); askedCapture = false; roomNoticeShown = false; touchNoticeShown = false; firstTouchDone = false;
+    rawSurfaces = []; touches = []; rebuild();
+    lastSig = ''; xrStart = performance.now(); roomNoticeShown = false; touchNoticeShown = false; firstTouchDone = false;
     document.body.classList.add('in-xr');
     session.addEventListener('end', () => {
       inXR = false;
+      session = null;
+      menu.hide();
       hideNotice();
+      wristButton.visible = false;
       document.body.classList.remove('in-xr');
       scene.background = SKY;
       roomGroup.visible = true;
-      rawSurfaces = makeSimRoom(); gridFrame = null; touches = []; syncTouches();
+      rawSurfaces = makeSimRoom(); touches = [];
       rebuild();
       demoTouch();
     });
@@ -484,7 +617,7 @@ async function enterXR() {
   }
 }
 
-// 미리보기에서는 바닥 한가운데를 한 번 만진 것처럼 보여줍니다.
+// 미리보기에서는 첫 번째 방 바닥을 한 번 만진 것처럼 보여줍니다.
 function demoTouch() {
   setTimeout(() => {
     if (inXR || touches.length) return;
@@ -503,6 +636,9 @@ function demoTouch() {
     ui.status.textContent = '지금은 가상 방 미리보기예요. 아무 곳이나 클릭하면 그곳부터 방이 바뀌어요.';
   }
 })();
+
+// 개발 확인용
+window.__qmr = { camera, controls, scene, menu, showAll, rooms: () => rooms, touchAt, THREE };
 
 rebuild();
 demoTouch();
