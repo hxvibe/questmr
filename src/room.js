@@ -6,8 +6,11 @@
 //   { kind: 'mesh',  label, matrix: Matrix4, vertices: Float32Array, indices: Uint32Array }
 import * as THREE from 'three';
 
+// 기기마다 이름표가 조금씩 달라서 같은 뜻은 하나로 맞춥니다. (예: wall_face → wall)
+const LABEL_ALIAS = { 'wall face': 'wall', 'door frame': 'door', 'window frame': 'window', 'wall art': 'wall art', 'sofa': 'couch' };
 export function normLabel(l) {
-  return String(l || 'other').toLowerCase().replace(/_/g, ' ').trim();
+  const k = String(l || 'other').toLowerCase().replace(/[_-]/g, ' ').replace(/\s+/g, ' ').trim();
+  return LABEL_ALIAS[k] || k;
 }
 
 // 퀘스트는 방 전체를 덮는 스캔 메쉬를 이름표 없이(또는 'other'로) 줄 때가 있어요.
@@ -93,6 +96,28 @@ function surfaceCenter(s) {
   return box.getCenter(v).applyMatrix4(s.matrix);
 }
 
+// 퀘스트가 주는 벽 평면의 법선이 방 안쪽이 아니라 바깥을 볼 때가 있어요.
+// 그러면 방 안에서 벽의 '뒷면'을 보게 되어 벽이 안 바뀐 것처럼 보이므로,
+// 벽·바닥·천장·문·창문 평면은 모두 방 가운데를 보도록 방향(facing)을 정합니다.
+const STRUCTURE = new Set(['floor', 'ceiling', 'wall', 'door', 'window', 'wall art', 'screen', 'other']);
+function orientPlanes(room) {
+  let center;
+  if (room.floor) {
+    center = surfaceCenter(room.floor);
+    center.y += 1.2;
+  } else {
+    const box = new THREE.Box3();
+    for (const s of room.surfaces) box.expandByPoint(surfaceCenter(s));
+    center = box.getCenter(new THREE.Vector3());
+  }
+  const n = new THREE.Vector3();
+  for (const s of room.surfaces) {
+    if (s.kind !== 'plane' || !STRUCTURE.has(s.label)) continue;
+    n.setFromMatrixColumn(s.matrix, 1);
+    s.facing = n.dot(center.clone().sub(surfaceCenter(s))) >= 0 ? 1 : -1;
+  }
+}
+
 export function groupRooms(surfaces) {
   const floors = surfaces.filter((s) => s.kind === 'plane' && s.label === 'floor' && s.polygon?.length >= 3);
   const rooms = floors.map((f, i) => ({ id: i, floor: f, floorInv: f.matrix.clone().invert(), surfaces: [] }));
@@ -118,6 +143,7 @@ export function groupRooms(surfaces) {
     }
   }
   for (const r of rooms) {
+    orientPlanes(r);
     r.grid = computeGridFrame(r.surfaces);
     r.gridInv = r.grid.clone().invert();
   }
@@ -181,7 +207,7 @@ export function recipeFor(theme, label) {
 // ---------- 표면 모양 ----------
 const LIFT = { door: 0.008, window: 0.008, screen: 0.008, 'wall art': 0.008 };
 
-function planeGeometry(poly) {
+function planeGeometry(poly, facing = 1) {
   const contour = poly.map((p) => new THREE.Vector2(p.x, p.z));
   const tris = THREE.ShapeUtils.triangulateShape(contour, []);
   const pos = new Float32Array(poly.length * 3);
@@ -193,7 +219,8 @@ function planeGeometry(poly) {
   for (const [a, b, c] of tris) idx.push(a, c, b);
   g.setIndex(idx);
   g.computeVertexNormals();
-  if (g.attributes.normal.getY(0) < 0) { g.setIndex(idx.reverse()); g.computeVertexNormals(); }
+  // 법선이 facing 방향(+1이면 평면의 +y, -1이면 -y)을 보게 맞춥니다.
+  if (Math.sign(g.attributes.normal.getY(0)) !== facing) { g.setIndex(idx.slice().reverse()); g.computeVertexNormals(); }
   return g;
 }
 
@@ -220,8 +247,9 @@ export function buildSurfaces(surfaces, opts) {
       if (!s.polygon || s.polygon.length < 3) continue;
       const lift = LIFT[label] ?? (['floor', 'ceiling', 'wall'].includes(label) ? 0 : furnitureLift);
       const pushIn = opts.surfaceOffset || 0;
-      if (lift + pushIn) matrix.multiply(new THREE.Matrix4().makeTranslation(0, lift + pushIn, 0));
-      out.push({ kind: 'plane', label, geometry: planeGeometry(s.polygon), matrix, polygon: s.polygon });
+      const facing = s.facing || 1;
+      if (lift + pushIn) matrix.multiply(new THREE.Matrix4().makeTranslation(0, (lift + pushIn) * facing, 0));
+      out.push({ kind: 'plane', label, geometry: planeGeometry(s.polygon, facing), matrix, polygon: s.polygon, facing });
     } else {
       if (!s.vertices || !s.indices) continue;
       const geometry = meshGeometry(s.vertices, s.indices);

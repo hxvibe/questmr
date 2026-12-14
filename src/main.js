@@ -105,6 +105,15 @@ function ensureAudio() {
 function shimmer() {
   if (!audio) return;
   const t = audio.currentTime;
+  // 낮게 깔리는 '쉬익' 소리: 걸러낸 잡음이 점점 높아지며 사라짐
+  const len = 1.6, buf = audio.createBuffer(1, audio.sampleRate * len, audio.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const src = audio.createBufferSource(); src.buffer = buf;
+  const bp = audio.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.2;
+  bp.frequency.setValueAtTime(250, t); bp.frequency.exponentialRampToValueAtTime(3000, t + len);
+  const g = audio.createGain();
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.18, t + 0.08); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  src.connect(bp).connect(g).connect(audio.destination); src.start(t);
   for (const [f0, f1, delay] of [[600, 2400, 0], [900, 3200, 0.05]]) {
     const o = audio.createOscillator();
     const g = audio.createGain();
@@ -141,20 +150,19 @@ function sparks(point, normal) {
     particles.push(m);
   }
 }
+// 만진 자리의 짧은 섬광 (퍼지는 파면은 표면 셰이더가 그립니다)
 const rings = [];
 function ring(point, normal) {
-  for (const [delay, width] of [[0, 0.06], [0.18, 0.025]]) {
-    const r = new THREE.Mesh(
-      new THREE.RingGeometry(1 - width, 1, 64),
-      new THREE.MeshBasicMaterial({ color: 0xeaf7ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
-    );
-    r.position.copy(point).addScaledVector(normal, 0.006);
-    r.lookAt(point.clone().add(normal));
-    r.scale.setScalar(0.001);
-    r.userData = { age: -delay, life: 1.6 };
-    scene.add(r);
-    rings.push(r);
-  }
+  const r = new THREE.Mesh(
+    new THREE.RingGeometry(0.55, 1, 48),
+    new THREE.MeshBasicMaterial({ color: 0xeaf7ff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  );
+  r.position.copy(point).addScaledVector(normal, 0.008);
+  r.lookAt(point.clone().add(normal));
+  r.scale.setScalar(0.01);
+  r.userData = { age: 0, life: 0.45 };
+  scene.add(r);
+  rings.push(r);
 }
 function updateEffects(dt) {
   for (let i = particles.length - 1; i >= 0; i--) {
@@ -170,8 +178,8 @@ function updateEffects(dt) {
     u.age += dt;
     if (u.age < 0) continue;
     const k = u.age / u.life;
-    r.scale.setScalar(Math.max(0.001, u.age * shared.uSpeed.value));
-    r.material.opacity = 0.9 * (1 - k) * (1 - k);
+    r.scale.setScalar(0.01 + 0.18 * Math.sqrt(k));
+    r.material.opacity = (1 - k) * (1 - k);
     if (k >= 1) { scene.remove(r); r.geometry.dispose(); r.material.dispose(); rings.splice(i, 1); }
   }
 }

@@ -1,6 +1,7 @@
 // 퀘스트가 아닌 환경(PC 브라우저)에서 보여줄 가상 방.
 // 퀘스트가 주는 것과 같은 형식의 평면/메쉬 데이터를 만듭니다.
 import * as THREE from 'three';
+import { normLabel } from './room.js';
 
 function plane(label, center, normal, w, h, roomMat) {
   const Y = normal.clone().normalize();
@@ -8,7 +9,7 @@ function plane(label, center, normal, w, h, roomMat) {
   const Z = new THREE.Vector3().crossVectors(X, Y);
   const m = new THREE.Matrix4().makeBasis(X, Y, Z).setPosition(center);
   return {
-    kind: 'plane', label,
+    kind: 'plane', label: normLabel(label),
     matrix: roomMat.clone().multiply(m),
     polygon: [
       { x: -w / 2, y: 0, z: -h / 2 }, { x: w / 2, y: 0, z: -h / 2 },
@@ -19,7 +20,7 @@ function plane(label, center, normal, w, h, roomMat) {
 function box(label, center, size, roomMat) {
   const g = new THREE.BoxGeometry(size[0], size[1], size[2]);
   return {
-    kind: 'mesh', label,
+    kind: 'mesh', label: normLabel(label),
     matrix: roomMat.clone().multiply(new THREE.Matrix4().makeTranslation(center[0], center[1], center[2])),
     vertices: g.attributes.position.array,
     indices: g.index.array,
@@ -36,11 +37,12 @@ export function makeSimRoom() {
   const L = R.clone().multiply(new THREE.Matrix4().makeTranslation(W / 2 + 0.15 + LW / 2, 0, 0.2));
   const living = [
     plane('floor', V(0, 0, 0), V(0, 1, 0), LW, LD, L),
-    plane('ceiling', V(0, H, 0), V(0, -1, 0), LW, LD, L),
-    plane('wall', V(0, H / 2, -LD / 2), V(0, 0, 1), LW, H, L),
-    plane('wall', V(0, H / 2, LD / 2), V(0, 0, -1), LW, H, L),
-    plane('wall', V(-LW / 2, H / 2, 0), V(1, 0, 0), LD, H, L),
-    plane('wall', V(LW / 2, H / 2, 0), V(-1, 0, 0), LD, H, L),
+    plane('ceiling', V(0, H, 0), V(0, 1, 0), LW, LD, L),
+    // 거실 벽은 일부러 법선이 바깥을 보게 (실제 기기에서 그럴 수 있어서 보정이 되는지 확인용)
+    plane('wall_face', V(0, H / 2, -LD / 2), V(0, 0, -1), LW, H, L),
+    plane('wall_face', V(0, H / 2, LD / 2), V(0, 0, 1), LW, H, L),
+    plane('wall', V(-LW / 2, H / 2, 0), V(-1, 0, 0), LD, H, L),
+    plane('wall', V(LW / 2, H / 2, 0), V(1, 0, 0), LD, H, L),
     plane('window', V(0.5, 1.4, -LD / 2), V(0, 0, 1), 2.0, 1.3, L),
     plane('screen', V(LW / 2, 1.3, 0), V(-1, 0, 0), 1.6, 0.9, L),
     box('couch', [-1.4, 0.42, 0], [0.9, 0.85, 2.2], L),
