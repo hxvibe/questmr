@@ -88,10 +88,10 @@ function rebuild() {
   ui.rooms.textContent = String(rooms.length);
 }
 
+// 한 번 만지면 모든 공간(방, 거실…)이 그 지점에서부터 전부 바뀝니다.
 function syncTouches() {
-  const owner = touches.map((t) => nearestRoom(new THREE.Vector3(t.x, t.y, t.z)));
+  const list = touches.slice(-MAX_TOUCHES);
   for (const room of rooms) {
-    const list = touches.filter((t, i) => owner[i] === room).slice(-MAX_TOUCHES);
     list.forEach((t, i) => room.uniforms.uTouch.value[i].set(t.x, t.y, t.z, t.t));
     room.uniforms.uTouchN.value = list.length;
   }

@@ -20,7 +20,7 @@ export function makeRoomUniforms() {
 export const shared = {
   uTime: { value: 0 },
   uDur: { value: 1.1 },
-  uSpeed: { value: 1.4 },
+  uSpeed: { value: 2.6 },   // 파동 속도(m/s)
   uBS: { value: 0.25 },
   uRevealAll: { value: 0 },
   uAtlas: { value: null },
