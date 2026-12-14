@@ -122,7 +122,7 @@
     .keys li:last-child { border-bottom: 0; }
     .keys kbd { font-family: inherit; font-size: 12px; font-weight: 600; color: var(--ink); background: var(--fill); padding: 2px 8px; border-radius: 6px; white-space: nowrap; }
 
-    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+    .stats { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 14px; }
     .stat { background: var(--fill); border-radius: var(--radius-sm); padding: 12px 14px; }
     .stat .k { font-size: 12px; color: var(--ink-3); }
     .stat .v { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
@@ -169,14 +169,19 @@
           <button data-v="0.5">50cm</button>
           <button data-v="1">1m</button>
         </div>
-        <p class="hint">25cm를 추천해요. 1m는 실제 게임 속 블록 크기예요.</p>
+        <p class="hint">무늬 한 칸의 크기예요. 25cm를 추천해요.</p>
       </section>
 
       <section>
         <label class="switch-row">
-          <span>방 전체 스캔 모양도 블록으로</span>
+          <span>방 전체 스캔 모양에도 입히기</span>
           <span class="switch"><input type="checkbox" id="global"><span></span></span>
         </label>
+        <label class="switch-row">
+          <span>실제 물건이 앞을 가리게 <small style="color:var(--ink-3)">(실험)</small></span>
+          <span class="switch"><input type="checkbox" id="occlusion"><span></span></span>
+        </label>
+        <p class="hint">켜면 의자나 사람처럼 스캔에 없는 물건이 바뀐 벽 앞에 보여요. 들어가기 전에 켜 주세요. 벽 가장자리가 조금 깜빡일 수 있어요.</p>
       </section>
 
       <hr class="divider">
@@ -197,20 +202,17 @@
       <section>
         <span class="label">조작</span>
         <ul class="keys">
-          <li>만진 곳부터 블록 퍼지기 <kbd>손끝 · 컨트롤러로 터치</kbd></li>
-          <li>멀리 있는 곳 퍼지기 / 블록 부수기 <kbd>트리거 · 집기</kbd></li>
-          <li>블록 놓기 <kbd>그립</kbd></li>
-          <li>놓을 블록 바꾸기 <kbd>A · X</kbd></li>
-          <li>블록 켜기·끄기 <kbd>B · Y</kbd></li>
-          <li>PC 미리보기 <kbd>클릭 · 우클릭 · 드래그</kbd></li>
+          <li>만진 곳부터 방 바꾸기 <kbd>손끝 · 컨트롤러로 터치</kbd></li>
+          <li>멀리 있는 곳 바꾸기 <kbd>가리키고 트리거 · 집기</kbd></li>
+          <li>테마 켜기·끄기 <kbd>B · Y</kbd></li>
+          <li>PC 미리보기 <kbd>클릭 · 드래그</kbd></li>
         </ul>
         <div class="stats">
-          <div class="stat"><div class="k">블록</div><div class="v" id="count">0</div></div>
-          <div class="stat"><div class="k">손에 든 블록</div><div class="v" id="selected">-</div></div>
+          <div class="stat"><div class="k">바뀐 표면</div><div class="v" id="count">0</div></div>
         </div>
         <div style="display:flex; gap:20px; flex-wrap:wrap">
-          <button id="hideAll" class="text-btn">블록 다시 숨기기</button>
-          <button id="reset" class="text-btn">부수고 놓은 것 되돌리기</button>
+          <button id="showAll" class="text-btn">한 번에 전부 바꾸기</button>
+          <button id="hideAll" class="text-btn">원래 방으로 되돌리기</button>
         </div>
       </section>
     </div>

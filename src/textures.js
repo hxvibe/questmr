@@ -1,4 +1,5 @@
 // 16x16 픽셀 블록 텍스처.
+// 방의 실제 벽·바닥·가구 표면에 블록 무늬로 입힙니다.
 // 기본값은 코드로 그린 텍스처이고, 사용자가 자기 마인크래프트 리소스팩(.zip)이나
 // 게임 .jar 파일을 불러오면 그 안의 원본 텍스처로 바뀝니다.
 import * as THREE from 'three';
@@ -183,68 +184,35 @@ const ALIASES = {
   oak_leaves: ['leaves_oak'],
 };
 
-// faces: [+x, -x, +y(위), -y(아래), +z, -z]
-export const BLOCKS = {
-  grass:          { top: 'grass_block_top', side: 'grass_block_side', bottom: 'dirt', tintTop: 0x7cbd6b },
-  dirt:           { all: 'dirt' },
-  stone:          { all: 'stone' },
-  cobblestone:    { all: 'cobblestone' },
-  stone_bricks:   { all: 'stone_bricks' },
-  bricks:         { all: 'bricks' },
-  oak_planks:     { all: 'oak_planks' },
-  oak_log:        { top: 'oak_log_top', side: 'oak_log', bottom: 'oak_log_top' },
-  glass:          { all: 'glass', transparent: true },
-  bookshelf:      { top: 'oak_planks', side: 'bookshelf', bottom: 'oak_planks' },
-  red_wool:       { all: 'red_wool' },
-  oak_leaves:     { all: 'oak_leaves', tintAll: 0x59ae30, cutout: true },
-  obsidian:       { all: 'obsidian' },
-  glowstone:      { all: 'glowstone' },
-  crafting_table: { top: 'crafting_table_top', side: 'crafting_table_front', bottom: 'oak_planks' },
-};
-
-export const BLOCK_LABELS = {
-  grass: '잔디', dirt: '흙', stone: '돌', cobblestone: '조약돌', stone_bricks: '석재 벽돌',
-  bricks: '벽돌', oak_planks: '참나무 판자', oak_log: '참나무 원목', glass: '유리',
-  bookshelf: '책장', red_wool: '빨간 양털', oak_leaves: '참나무 잎', obsidian: '흑요석',
-  glowstone: '발광석', crafting_table: '작업대',
-};
-
-function toTexture(canvas) {
-  const t = new THREE.CanvasTexture(canvas);
-  t.magFilter = THREE.NearestFilter;
-  t.minFilter = THREE.NearestFilter;
-  t.generateMipmaps = false;
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
 export function proceduralCanvases() {
   const out = {};
   for (const n of TEX_NAMES) out[n] = make(n, GEN[n]);
   return out;
 }
 
-// canvases: 이름 -> canvas, fromPack: 리소스팩에서 온 이름 집합(회색 텍스처에 색 입히기용)
-export function buildMaterials(canvases, fromPack = new Set()) {
-  const tex = {};
-  for (const n of TEX_NAMES) tex[n] = toTexture(canvases[n]);
-  const mats = {};
-  for (const [id, b] of Object.entries(BLOCKS)) {
-    const mk = (name, tint) => new THREE.MeshBasicMaterial({
-      map: tex[name],
-      vertexColors: true,
-      color: tint && fromPack.has(name) ? tint : 0xffffff,
-      transparent: !!b.transparent,
-      depthWrite: !b.transparent,
-      alphaTest: b.cutout ? 0.5 : 0,
-      side: b.cutout ? THREE.DoubleSide : THREE.FrontSide,
-    });
-    const side = mk(b.all || b.side, b.tintAll);
-    const top = b.all ? side : mk(b.top, b.tintTop);
-    const bottom = b.all ? side : mk(b.bottom);
-    mats[id] = [side, side, top, bottom, side, side];
-  }
-  return mats;
+// 회색으로 저장돼 있어 색을 입혀야 하는 원본 텍스처
+export const TINTS = { grass_block_top: 0x7cbd6b, oak_leaves: 0x59ae30 };
+
+// 모든 텍스처를 한 장(아틀라스)에 모아서 셰이더 하나로 그립니다.
+export function buildAtlas(canvases, fromPack = new Set()) {
+  const cols = 6, rows = Math.ceil(TEX_NAMES.length / cols);
+  const px = Math.max(16, ...TEX_NAMES.map((n) => canvases[n].width));
+  const c = document.createElement('canvas');
+  c.width = cols * px; c.height = rows * px;
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  const index = {};
+  TEX_NAMES.forEach((n, i) => {
+    index[n] = i;
+    ctx.drawImage(canvases[n], (i % cols) * px, Math.floor(i / cols) * px, px, px);
+  });
+  const tex = new THREE.CanvasTexture(c);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const tint = (name) => new THREE.Color(TINTS[name] && fromPack.has(name) ? TINTS[name] : 0xffffff);
+  return { texture: tex, cols, rows, px, index, tint };
 }
 
 // 사용자의 리소스팩 .zip 또는 마인크래프트 .jar(역시 zip)에서 블록 텍스처를 찾습니다.
